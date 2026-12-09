@@ -30,6 +30,7 @@ export class TicketingStack extends cdk.Stack {
       partitionKey: { name: "orderId", type: dynamodb.AttributeType.NUMBER },
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       tableName: "Orders",
+      stream: dynamodb.StreamViewType.NEW_IMAGE, // Q5B
     });
 
     new custom.AwsCustomResource(this, "eventsddbInitData", {
@@ -106,11 +107,12 @@ export class TicketingStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(15),
       memorySize: 128,
       environment: {
+        TABLE_NAME: eventsTable.tableName, // Q5B
         REGION: "eu-north-1",
       },
     });
 
-    // Q3 - lambdaB processes the failed events queue
+    // Q3. lambdaB processes the failed events queue
     lambdaB.addEventSource(
       new events.SqsEventSource(failedEventsQueue, {
         batchSize: 5,
@@ -118,12 +120,20 @@ export class TicketingStack extends cdk.Stack {
       })
     );
 
-    // Q4 - lambdaC processes orders from OrdersQ in batches, limited concurrency
+    // Q4. lambdaC processes orders from OrdersQ in batches, limited concurrency
     lambdaC.addEventSource(
       new events.SqsEventSource(ordersQueue, {
         batchSize: 5,
         maxBatchingWindow: cdk.Duration.seconds(10),
         maxConcurrency: 2,
+      })
+    );
+
+    // Q5(B). lambdaD triggered by the Orders table stream
+    lambdaD.addEventSource(
+      new events.DynamoEventSource(ordersTable, {
+        startingPosition: lambda.StartingPosition.LATEST,
+        batchSize: 5,
       })
     );
 
@@ -139,7 +149,7 @@ export class TicketingStack extends cdk.Stack {
       })
     );
 
-    // Q4 - only order messages (body contains orderId) go to OrdersQ
+    // Q4. only order messages go to OrdersQ
     ticketingTopic.addSubscription(
       new subs.SqsSubscription(ordersQueue, {
         rawMessageDelivery: true,
@@ -155,6 +165,7 @@ export class TicketingStack extends cdk.Stack {
 
     eventsTable.grantReadWriteData(lambdaA);
     ordersTable.grantReadWriteData(lambdaC); // Q4
+    eventsTable.grantReadWriteData(lambdaD); // Q5B
 
     // Output
 
