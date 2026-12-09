@@ -58,6 +58,7 @@ export class TicketingStack extends cdk.Stack {
       receiveMessageWaitTime: cdk.Duration.seconds(10),
     });
 
+    // Q3 - queue for failed add-event messages
     const failedEventsQueue = new sqs.Queue(this, "FailedEventsQ", {
       receiveMessageWaitTime: cdk.Duration.seconds(10),
     });
@@ -94,6 +95,7 @@ export class TicketingStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(15),
       memorySize: 128,
       environment: {
+        TABLE_NAME: ordersTable.tableName, // Q4
         REGION: "eu-north-1",
       },
     });
@@ -108,10 +110,20 @@ export class TicketingStack extends cdk.Stack {
       },
     });
 
+    // Q3 - lambdaB processes the failed events queue
     lambdaB.addEventSource(
       new events.SqsEventSource(failedEventsQueue, {
         batchSize: 5,
         maxBatchingWindow: cdk.Duration.seconds(5),
+      })
+    );
+
+    // Q4 - lambdaC processes orders from OrdersQ in batches, limited concurrency
+    lambdaC.addEventSource(
+      new events.SqsEventSource(ordersQueue, {
+        batchSize: 5,
+        maxBatchingWindow: cdk.Duration.seconds(10),
+        maxConcurrency: 2,
       })
     );
 
@@ -127,9 +139,22 @@ export class TicketingStack extends cdk.Stack {
       })
     );
 
+    // Q4 - only order messages (body contains orderId) go to OrdersQ
+    ticketingTopic.addSubscription(
+      new subs.SqsSubscription(ordersQueue, {
+        rawMessageDelivery: true,
+        filterPolicyWithMessageBody: {
+          orderId: sns.FilterOrPolicy.filter(
+            sns.SubscriptionFilter.existsFilter()
+          ),
+        },
+      })
+    );
+
     // Permissions
 
     eventsTable.grantReadWriteData(lambdaA);
+    ordersTable.grantReadWriteData(lambdaC); // Q4
 
     // Output
 
